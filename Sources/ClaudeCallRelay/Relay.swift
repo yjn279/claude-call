@@ -9,10 +9,14 @@ public enum Relay {
             return 1
         }
         let gateway: Gateway
+        let local: LocalServer
         do {
             let paths = try ConfigPaths.fromEnvironment()
             let config = try Config.load(paths: paths)
-            gateway = Gateway(config: config, paths: paths, sessions: { [] }, onCall: { _, peer in
+            let registry = SessionRegistry()
+            local = LocalServer(paths: paths, registry: registry)
+            try local.start()
+            gateway = Gateway(config: config, paths: paths, sessions: { registry.sessionInfos() }, onCall: { _, peer in
                 peer.close(code: 1011, reason: "通話は未対応です")
             })
             try gateway.start()
@@ -26,6 +30,7 @@ public enum Relay {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             source.setEventHandler {
                 gateway.stop()
+                local.stop()
                 exit(0)
             }
             source.resume()
