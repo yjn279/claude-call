@@ -35,7 +35,18 @@ public enum Command: String, CaseIterable, Sendable {
             FileHandle.standardError.write(Data("不明なサブコマンド: \(first)\n\(help)\n".utf8))
             return 1
         }
-        FileHandle.standardError.write(Data("\(command.rawValue): 未実装\n".utf8))
-        return 1
+        switch command {
+        case .setup:
+            do {
+                try Setup.run(arguments: Array(arguments.dropFirst()))
+                return 0
+            } catch {
+                FileHandle.standardError.write(Data("setup: \(error)\n".utf8))
+                return 1
+            }
+        case .relay, .channel, .hook:
+            FileHandle.standardError.write(Data("\(command.rawValue): 未実装\n".utf8))
+            return 1
+        }
     }
 }
