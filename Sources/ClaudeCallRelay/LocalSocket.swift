@@ -8,6 +8,12 @@ struct LocalMessage: Codable, Equatable, Sendable {
         case hook
         case ok
         case error
+        /// 中継からチャネルへ: 発話（message）。
+        case utterance
+        /// 中継からチャネルへ: 許可の答え（requestId、behavior）。
+        case permissionAnswer
+        /// 中継からチャネルへ: 同じ PID の新しい登録に置き換えられた。
+        case replaced
     }
 
     var type: Kind
@@ -20,6 +26,8 @@ struct LocalMessage: Codable, Equatable, Sendable {
     var toolName: String?
     var description: String?
     var inputPreview: String?
+    /// permissionAnswer: allow か deny。
+    var behavior: String?
     /// hook: 祖先 PID の並び（近い順）、出来事の名前、最後の応答文。
     var ancestors: [Int32]?
     var event: String?
@@ -32,6 +40,19 @@ struct LocalMessage: Codable, Equatable, Sendable {
     static func failure(_ reason: String) -> LocalMessage {
         var message = LocalMessage(.error)
         message.reason = reason
+        return message
+    }
+
+    static func utterance(_ text: String) -> LocalMessage {
+        var message = LocalMessage(.utterance)
+        message.message = text
+        return message
+    }
+
+    static func permissionAnswer(requestId: String, behavior: String) -> LocalMessage {
+        var message = LocalMessage(.permissionAnswer)
+        message.requestId = requestId
+        message.behavior = behavior
         return message
     }
 

@@ -31,6 +31,7 @@ final class SessionRegistry: @unchecked Sendable {
             entries.append(Session(id: id, pid: pid, project: name, connection: connection))
             return old
         }
+        replaced?.send(LocalMessage(.replaced))
         replaced?.close()
         return id
     }

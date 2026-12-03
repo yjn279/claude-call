@@ -108,7 +108,7 @@ final class LocalServer: @unchecked Sendable {
                 return .failure("扱わない出来事です: \(message.event ?? "（なし）")")
             }
             return LocalMessage(.ok)
-        case .ok, .error:
+        case .ok, .error, .utterance, .permissionAnswer, .replaced:
             return .failure("受け付けない種類です: \(message.type.rawValue)")
         }
     }
