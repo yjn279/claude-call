@@ -32,7 +32,9 @@ struct LocalMessage: Codable, Equatable, Sendable {
     var ancestors: [Int32]?
     var event: String?
     var message: String?
-    /// error: 理由。
+    /// hook の PreToolUse への返事: allow か deny。
+    var decision: String?
+    /// error: 理由。deny の理由にも使う。
     var reason: String?
 
     init(_ type: Kind) { self.type = type }

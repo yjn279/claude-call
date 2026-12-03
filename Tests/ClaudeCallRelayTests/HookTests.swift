@@ -11,7 +11,7 @@ func executableURL() throws -> URL {
 }
 
 /// 子プロセスとしてフックを動かし、終了コードと標準エラーを返す。
-func runHook(home: URL, input: String) throws -> (status: Int32, stderr: String) {
+func runHook(home: URL, input: String) throws -> (status: Int32, stderr: String, stdout: String) {
     let process = Process()
     process.executableURL = try executableURL()
     process.arguments = ["hook"]
@@ -20,14 +20,16 @@ func runHook(home: URL, input: String) throws -> (status: Int32, stderr: String)
     let stderr = Pipe()
     process.standardInput = stdin
     process.standardError = stderr
-    process.standardOutput = FileHandle.nullDevice
+    let stdout = Pipe()
+    process.standardOutput = stdout
     try process.run()
     _ = ignoreSIGPIPE
     stdin.fileHandleForWriting.write(Data(input.utf8))
     try stdin.fileHandleForWriting.close()
     let error = stderr.fileHandleForReading.readDataToEndOfFile()
+    let output = stdout.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    return (process.terminationStatus, String(decoding: error, as: UTF8.self))
+    return (process.terminationStatus, String(decoding: error, as: UTF8.self), String(decoding: output, as: UTF8.self))
 }
 
 @Suite("HookTests")
@@ -81,7 +83,7 @@ struct HookTests {
         let server = LocalServer(paths: paths, registry: SessionRegistry())
         try server.start()
         defer { server.stop() }
-        for input in ["", "not json", "[]", #"{"x":1}"#, #"{"hook_event_name":"PreToolUse"}"#, #"{"hook_event_name":"Notification"}"#] {
+        for input in ["", "not json", "[]", #"{"x":1}"#, #"{"hook_event_name":"PreToolUse"}"#, #"{"hook_event_name":"PreToolUse","tool_name":"Bash"}"#, #"{"hook_event_name":"Notification"}"#] {
             let result = try runHook(home: paths.home, input: input)
             #expect(result.status == 1, "\(input)")
             #expect(!result.stderr.isEmpty, "\(input)")

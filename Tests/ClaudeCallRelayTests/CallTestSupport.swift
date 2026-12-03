@@ -105,6 +105,28 @@ extension Locked {
     }
 }
 
+/// 差し替えの離席の材料。初期値は PC の前（操作した直後）。
+final class FakeActivity: MacActivity, @unchecked Sendable {
+    let idle = Locked<TimeInterval>(0)
+    let locked = Locked(false)
+    func idleSeconds() -> TimeInterval { idle.get() }
+    func isScreenLocked() -> Bool { locked.get() }
+}
+
+/// 差し替えの着信の送信部。鳴らした相手を記録する。
+final class FakeRinger: Ringer, @unchecked Sendable {
+    private let payloads = Locked<[VoIPPushPayload]>([])
+    var rung: [VoIPPushPayload] { payloads.get() }
+    func ring(_ payload: VoIPPushPayload) async throws { payloads.update { $0.append(payload) } }
+}
+
+/// 差し替えの時計。
+final class FakeClock: @unchecked Sendable {
+    let time = Locked(Date(timeIntervalSince1970: 1_000_000))
+    func now() -> Date { time.get() }
+    func advance(_ seconds: TimeInterval) { time.update { $0.addTimeInterval(seconds) } }
+}
+
 /// 中継の部品を一時ディレクトリと空きポートで動かす。
 final class RelayHarness {
     let paths: ConfigPaths
@@ -112,6 +134,9 @@ final class RelayHarness {
     let recognizer: FakeRecognizer?
     let synthesizer: CallSynthesizer
     let runtime: RelayRuntime
+    let activity = FakeActivity()
+    let ringer = FakeRinger()
+    let clock = FakeClock()
 
     init(recognizer: FakeRecognizer? = FakeRecognizer(), synthesizer: CallSynthesizer = FakeSynthesizer(),
          toneInterval: TimeInterval = 0.05, makeRecognizer: (@Sendable () async throws -> CallRecognizer)? = nil) throws
@@ -122,8 +147,10 @@ final class RelayHarness {
         let config = Config(host: "h.example.invalid", port: 0, token: token, idleSeconds: 120, teamId: "T",
                             keyId: "K", bundleId: "b", apnsEnvironment: .development)
         let make: @Sendable () async throws -> CallRecognizer = makeRecognizer ?? { recognizer! }
-        runtime = try RelayRuntime(config: config, paths: paths, synthesizer: synthesizer, toneInterval: toneInterval,
-                                   makeRecognizer: make)
+        let clock = clock
+        runtime = try RelayRuntime(config: config, paths: paths, synthesizer: synthesizer, activity: activity,
+                                   ringer: ringer, pollInterval: 3600, now: { clock.now() },
+                                   toneInterval: toneInterval, makeRecognizer: make)
     }
 
     deinit { runtime.stop() }

@@ -6,13 +6,25 @@ public enum Hook {
     struct Input: Decodable {
         let hook_event_name: String
         let last_assistant_message: String?
+        let tool_name: String?
     }
 
     public static func run(arguments: [String], input: Data) -> Int32 {
         do {
             guard arguments.isEmpty else { throw ConfigError("引数は取りません") }
             let paths = try ConfigPaths.fromEnvironment()
-            try send(input: input, ancestors: ProcessTree.ancestors(of: getpid()), socketPath: paths.socket.path)
+            let reply = try send(input: input, ancestors: ProcessTree.ancestors(of: getpid()), socketPath: paths.socket.path)
+            // 拒否のときだけ Claude Code へ判断を返す。許可のときは何も出さず、通常の確認に任せる。
+            if reply.decision == "deny" {
+                let output: [String: Any] = [
+                    "hookSpecificOutput": [
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reply.reason ?? "",
+                    ]
+                ]
+                print(String(decoding: try JSONSerialization.data(withJSONObject: output), as: UTF8.self))
+            }
             return 0
         } catch {
             FileHandle.standardError.write(Data("hook: \(error)\n".utf8))
@@ -20,20 +32,22 @@ public enum Hook {
         }
     }
 
-    static func send(input: Data, ancestors: [Int32], socketPath: String) throws {
+    @discardableResult
+    static func send(input: Data, ancestors: [Int32], socketPath: String) throws -> LocalMessage {
         let parsed: Input
         do {
             parsed = try JSONDecoder().decode(Input.self, from: input)
         } catch {
             throw ConfigError("入力の JSON を読めません: \(error)")
         }
-        guard parsed.hook_event_name == "Stop" || parsed.hook_event_name == "UserPromptSubmit" else {
+        guard ["Stop", "UserPromptSubmit", "PreToolUse"].contains(parsed.hook_event_name) else {
             throw ConfigError("扱わない出来事です: \(parsed.hook_event_name)")
         }
         var message = LocalMessage(.hook)
         message.ancestors = ancestors
         message.event = parsed.hook_event_name
         message.message = parsed.last_assistant_message
+        message.toolName = parsed.tool_name
 
         let fd = try UnixSocket.connect(path: socketPath)
         defer { close(fd) }
@@ -47,6 +61,7 @@ public enum Hook {
             throw ConfigError("中継から確認が返りません")
         }
         guard reply.type == .ok else { throw ConfigError(reply.reason ?? "中継が拒否しました") }
+        return reply
     }
 }
 

@@ -6,15 +6,19 @@ final class LocalServer: @unchecked Sendable {
     let paths: ConfigPaths
     let registry: SessionRegistry
     private let onEvent: @Sendable (SessionEvent) -> Void
+    private let shouldDenyQuestion: @Sendable (String) -> Bool
     private var listenFD: Int32 = -1
     private var stopped = false
     private var connections: [LocalConnection] = []
     private let lock = NSLock()
 
-    init(paths: ConfigPaths, registry: SessionRegistry, onEvent: @escaping @Sendable (SessionEvent) -> Void = { _ in }) {
+    init(paths: ConfigPaths, registry: SessionRegistry, onEvent: @escaping @Sendable (SessionEvent) -> Void = { _ in },
+         shouldDenyQuestion: @escaping @Sendable (String) -> Bool = { _ in false })
+    {
         self.paths = paths
         self.registry = registry
         self.onEvent = onEvent
+        self.shouldDenyQuestion = shouldDenyQuestion
     }
 
     func start() throws {
@@ -85,7 +89,8 @@ final class LocalServer: @unchecked Sendable {
                 return .failure("register には pid と projectDirectory が必要です")
             }
             guard registry.session(for: connection) == nil else { return .failure("この接続はすでに登録済みです") }
-            _ = registry.register(pid: pid, projectDirectory: directory, connection: connection)
+            let id = registry.register(pid: pid, projectDirectory: directory, connection: connection)
+            onEvent(.registered(session: id))
             return LocalMessage(.ok)
         case .permissionRequest:
             guard let session = registry.session(for: connection) else { return .failure("セッションが未登録です") }
@@ -121,6 +126,18 @@ final class LocalServer: @unchecked Sendable {
                     $0.permissions = []
                 }
                 onEvent(.stopped(session: session.id, text: message.message, closedPermissions: closed))
+            case "PreToolUse":
+                guard message.toolName == "AskUserQuestion" else {
+                    return .failure("扱わない道具です: \(message.toolName ?? "（なし）")")
+                }
+                var reply = LocalMessage(.ok)
+                if shouldDenyQuestion(session.id) {
+                    reply.decision = "deny"
+                    reply.reason = Switchboard.denyReason
+                } else {
+                    reply.decision = "allow"
+                }
+                return reply
             default:
                 return .failure("扱わない出来事です: \(message.event ?? "（なし）")")
             }

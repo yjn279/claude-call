@@ -6,11 +6,13 @@ enum SessionEvent: Sendable {
     case promptSubmitted(session: String)
     case stopped(session: String, text: String?, closedPermissions: [String])
     case permissionRequested(session: String, SessionRegistry.PendingPermission)
+    case registered(session: String)
     case ended(session: String)
 
     var session: String {
         switch self {
-        case let .promptSubmitted(session), let .stopped(session, _, _), let .permissionRequested(session, _), let .ended(session):
+        case let .promptSubmitted(session), let .stopped(session, _, _), let .permissionRequested(session, _),
+            let .registered(session), let .ended(session):
             session
         }
     }
@@ -40,6 +42,8 @@ final class CallController: @unchecked Sendable {
         case watch(String)
         case recognizer(UtteranceEvent)
         case session(SessionEvent)
+        /// 別のセッションの出来事（プロジェクト名）。
+        case other(String)
         case hangup
     }
 
@@ -51,6 +55,7 @@ final class CallController: @unchecked Sendable {
     private let registry: SessionRegistry
     private let synthesizer: CallSynthesizer
     private let toneInterval: TimeInterval
+    private let heldResponses: [String]
     private let makeRecognizer: @Sendable () async throws -> CallRecognizer
     private let onFinish: @Sendable (CallController) -> Void
 
@@ -63,7 +68,8 @@ final class CallController: @unchecked Sendable {
     private var tone: Task<Void, Never>?
 
     init(sessionID: String, peer: WebSocketPeer, registry: SessionRegistry, synthesizer: CallSynthesizer,
-         toneInterval: TimeInterval, makeRecognizer: @escaping @Sendable () async throws -> CallRecognizer,
+         toneInterval: TimeInterval, heldResponses: [String],
+         makeRecognizer: @escaping @Sendable () async throws -> CallRecognizer,
          onFinish: @escaping @Sendable (CallController) -> Void)
     {
         self.sessionID = sessionID
@@ -71,6 +77,7 @@ final class CallController: @unchecked Sendable {
         self.registry = registry
         self.synthesizer = synthesizer
         self.toneInterval = toneInterval
+        self.heldResponses = heldResponses
         self.makeRecognizer = makeRecognizer
         self.onFinish = onFinish
         (inputStream, inputs) = AsyncStream<Input>.makeStream()
@@ -87,6 +94,11 @@ final class CallController: @unchecked Sendable {
 
     func handle(_ event: SessionEvent) {
         inputs.yield(.session(event))
+    }
+
+    /// 別のセッションに出来事があったことを短く告げる（本文は読まない）。
+    func announceOther(project: String) {
+        inputs.yield(.other(project))
     }
 
     // MARK: 通話の流れ
@@ -119,6 +131,8 @@ final class CallController: @unchecked Sendable {
                 flush()
             case let .session(event):
                 handle(session: event)
+            case let .other(project):
+                say("\(project)から通知があります")
             case .hangup:
                 break loop
             }
@@ -148,6 +162,10 @@ final class CallController: @unchecked Sendable {
             return
         }
         say(session.project)
+        for text in heldResponses {
+            send(.caption(speaker: .claude, text: text))
+            say(text)
+        }
         session.permissions.forEach(announce)
         if session.busy {
             say("作業中です")
@@ -157,7 +175,7 @@ final class CallController: @unchecked Sendable {
 
     private func handle(session event: SessionEvent) {
         switch event {
-        case .promptSubmitted:
+        case .promptSubmitted, .registered:
             break
         case let .stopped(_, text, closed):
             stopTone()
@@ -266,35 +284,64 @@ final class CallController: @unchecked Sendable {
     }
 }
 
-/// 通話を 1 本だけ持つ。セッションの出来事を通話へ回す。
+/// 通話を 1 本だけ持つ。セッションの出来事を保留の判断と通話へ回す。
 final class CallHub: @unchecked Sendable {
     private let registry: SessionRegistry
+    private let switchboard: Switchboard
     private let synthesizer: CallSynthesizer
     private let toneInterval: TimeInterval
     private let makeRecognizer: @Sendable () async throws -> CallRecognizer
-    private let current = Locked<CallController?>(nil)
+    /// 出来事の振り分けと通話の開始・終了を 1 つずつ行う（出来事が保留と通話の両方に入らないようにする）。
+    private let lock = NSLock()
+    private var current: CallController?
 
-    init(registry: SessionRegistry, synthesizer: CallSynthesizer, toneInterval: TimeInterval = WaitTone.interval,
+    init(registry: SessionRegistry, switchboard: Switchboard, synthesizer: CallSynthesizer,
+         toneInterval: TimeInterval = WaitTone.interval,
          makeRecognizer: @escaping @Sendable () async throws -> CallRecognizer)
     {
         self.registry = registry
+        self.switchboard = switchboard
         self.synthesizer = synthesizer
         self.toneInterval = toneInterval
         self.makeRecognizer = makeRecognizer
     }
 
     func startCall(sessionID: String, peer: WebSocketPeer) {
-        let controller = CallController(
-            sessionID: sessionID, peer: peer, registry: registry, synthesizer: synthesizer,
-            toneInterval: toneInterval, makeRecognizer: makeRecognizer,
-            onFinish: { [current] controller in
-                if current.get() === controller { current.set(nil) }
-            })
-        current.set(controller)
-        controller.start()
+        lock.withLock {
+            let controller = CallController(
+                sessionID: sessionID, peer: peer, registry: registry, synthesizer: synthesizer,
+                toneInterval: toneInterval, heldResponses: switchboard.callStarted(session: sessionID),
+                makeRecognizer: makeRecognizer,
+                onFinish: { [self] controller in
+                    lock.withLock {
+                        if current === controller {
+                            current = nil
+                            switchboard.callEnded()
+                        }
+                    }
+                })
+            current = controller
+            controller.start()
+        }
     }
 
     func handle(_ event: SessionEvent) {
-        if let controller = current.get(), controller.sessionID == event.session { controller.handle(event) }
+        lock.withLock {
+            switchboard.handle(event)
+            guard let controller = current else { return }
+            if controller.sessionID == event.session {
+                controller.handle(event)
+                return
+            }
+            let notable: Bool
+            switch event {
+            case let .stopped(_, text, _): notable = !SpeechText.format(text ?? "").isEmpty
+            case .permissionRequested: notable = true
+            case .promptSubmitted, .registered, .ended: notable = false
+            }
+            if notable, let project = registry.session(id: event.session)?.project {
+                controller.announceOther(project: project)
+            }
+        }
     }
 }

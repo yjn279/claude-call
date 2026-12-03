@@ -63,7 +63,10 @@ struct SetupTests {
 
         let settings = try JSONSerialization.jsonObject(with: Data(contentsOf: paths.settings)) as! [String: Any]
         let hooks = settings["hooks"] as! [String: Any]
-        #expect(Set(hooks.keys) == ["Stop", "UserPromptSubmit"])
+        #expect(Set(hooks.keys) == ["Stop", "UserPromptSubmit", "PreToolUse"])
+        let pre = (hooks["PreToolUse"] as! [[String: Any]])[0]
+        #expect(pre["matcher"] as? String == "AskUserQuestion")
+        #expect(((pre["hooks"] as! [[String: Any]])[0]["command"] as? String)?.hasSuffix(" hook") == true)
 
         let plist =
             try PropertyListSerialization.propertyList(from: Data(contentsOf: paths.launchAgent), format: nil)

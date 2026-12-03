@@ -78,6 +78,7 @@ public enum Setup {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let command = "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))' hook"
         let hook: [String: Any] = ["hooks": [["type": "command", "command": command]]]
+        let questionHook: [String: Any] = ["matcher": "AskUserQuestion", "hooks": hook["hooks"]!]
         let json = { (object: Any) throws -> Data in
             try JSONSerialization.data(
                 withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -109,7 +110,7 @@ public enum Setup {
             try json(["mcpServers": ["claude-call": ["command": executable, "args": ["channel"]]]]),
             to: paths.mcpConfig, mode: 0o600)
         try write(
-            try json(["hooks": ["Stop": [hook], "UserPromptSubmit": [hook]]]),
+            try json(["hooks": ["Stop": [hook], "UserPromptSubmit": [hook], "PreToolUse": [questionHook]]]),
             to: paths.settings, mode: 0o600)
         try write(plist, to: paths.launchAgent, mode: 0o644)
     }

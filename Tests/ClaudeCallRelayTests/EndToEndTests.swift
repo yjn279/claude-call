@@ -135,6 +135,112 @@ struct EndToEndTests {
         #expect(eventually { harness.registry.sessionInfos().isEmpty })
     }
 
+    private func askUserQuestion(_ harness: RelayHarness) throws -> (status: Int32, stdout: String) {
+        let result = try runHook(home: harness.paths.home, input: #"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}"#)
+        #expect(result.status == 0, "\(result.stderr)")
+        return (result.status, result.stdout)
+    }
+
+    private func requestPermission(_ harness: RelayHarness, _ client: FakeMCPClient, id: String = "abcde") throws {
+        try client.send([
+            "jsonrpc": "2.0", "method": "notifications/claude/channel/permission_request",
+            "params": ["request_id": id, "tool_name": "Bash", "description": "ls を実行", "input_preview": "ls"],
+        ])
+        #expect(eventually { (try? harness.onlySession().permissions.count) == 1 })
+    }
+
+    @Test func 通話なし_PCの前_応答は捨て許可依頼は保留し着信せずAskUserQuestionは通常どおり() throws {
+        let (harness, client) = try setUp()
+        defer { client.terminate() }
+        try hook(harness, #"{"hook_event_name":"Stop","last_assistant_message":"PCの前の応答"}"#)
+        try requestPermission(harness, client)
+        harness.runtime.switchboard.tick()
+        usleep(200_000)
+        #expect(harness.ringer.rung.isEmpty)
+        #expect(try askUserQuestion(harness).stdout.isEmpty)
+        _ = try harness.watch()
+        #expect(eventually { harness.fakeSynthesizer.spoken.count == 2 })
+        #expect(harness.fakeSynthesizer.spoken == ["app", "許可の依頼です。Bash。ls を実行"])  // 捨てた応答は読まれない
+    }
+
+    @Test func 通話なし_離席中_応答を保留して相手名で鳴らしAskUserQuestionを拒否する() throws {
+        let (harness, client) = try setUp()
+        defer { client.terminate() }
+        harness.activity.idle.set(300)
+        try hook(harness, #"{"hook_event_name":"Stop","last_assistant_message":"離席中の応答"}"#)
+        #expect(eventually { harness.ringer.rung.count == 1 })
+        let session = try harness.onlySession()
+        #expect(harness.ringer.rung[0] == VoIPPushPayload(session: session.id, project: "app"))
+        let answer = try askUserQuestion(harness)
+        #expect(answer.stdout.contains("\"permissionDecision\":\"deny\""))
+        #expect(answer.stdout.contains("文章で質問"))
+    }
+
+    @Test func 呼び出し中_届いた項目は保留に加わり通話開始で古い順に全部読む() throws {
+        let (harness, client) = try setUp()
+        defer { client.terminate() }
+        harness.activity.idle.set(300)
+        try hook(harness, #"{"hook_event_name":"Stop","last_assistant_message":"一件目"}"#)
+        #expect(eventually { harness.ringer.rung.count == 1 })
+        try hook(harness, #"{"hook_event_name":"Stop","last_assistant_message":"二件目"}"#)
+        try requestPermission(harness, client)
+        harness.runtime.switchboard.tick()
+        usleep(200_000)
+        #expect(harness.ringer.rung.count == 1)  // 60 秒たっていない
+        let watch = try harness.watch()
+        #expect(eventually { harness.fakeSynthesizer.spoken.count == 4 })
+        #expect(harness.fakeSynthesizer.spoken == ["app", "一件目", "二件目", "許可の依頼です。Bash。ls を実行"])
+        #expect(eventually { watch.captions.filter { $0.0 == .claude }.map(\.1) == ["一件目", "二件目"] })
+        // 読んだ応答は保留から消える。切って次に通話しても読まれない。
+        watch.hangUp()
+        #expect(eventually { harness.runtime.gateway.claimCall() })
+        harness.runtime.gateway.releaseCall()
+    }
+
+    @Test func 通話中_別のセッションの出来事は短く告げ通話の後に鳴らさない() throws {
+        let (harness, client) = try setUp()
+        defer { client.terminate() }
+        let other = try FakeChannel(socketPath: harness.paths.socket.path)
+        defer { other.close() }
+        #expect(try other.register(pid: 999_001, directory: "/work/other").type == .ok)
+        #expect(eventually { harness.registry.sessionInfos().count == 2 })
+        let watch = try FakeWatch(port: harness.runtime.port, token: harness.token,
+                                  session: try #require(harness.registry.session(matchingAncestors: [getpid()])).id)
+        #expect(eventually { harness.fakeSynthesizer.spoken == ["app"] })
+
+        harness.activity.idle.set(300)
+        var stop = LocalMessage(.hook)
+        stop.ancestors = [999_001]
+        stop.event = "Stop"
+        stop.message = "別のセッションの本文"
+        #expect(try other.request(stop).type == .ok)
+        #expect(eventually { harness.fakeSynthesizer.spoken.last == "otherから通知があります" })
+        #expect(!harness.fakeSynthesizer.spoken.contains { $0.contains("本文") })
+
+        watch.hangUp()
+        #expect(eventually { harness.runtime.gateway.claimCall() })
+        harness.clock.advance(100)
+        harness.runtime.switchboard.tick()
+        usleep(200_000)
+        #expect(harness.ringer.rung.isEmpty)  // 通知済み
+    }
+
+    @Test func PCを離れて間もなく通話し切った後に応答が届くと鳴らしAskUserQuestionも拒否する() throws {
+        let (harness, client) = try setUp()
+        defer { client.terminate() }
+        harness.activity.idle.set(10)  // 10 秒前に操作した。離席の時間には届かない
+        let watch = try harness.watch()
+        #expect(eventually { watch.speechChunks == 1 })
+        watch.hangUp()
+        #expect(eventually { harness.runtime.gateway.claimCall() })
+        harness.runtime.gateway.releaseCall()
+        harness.clock.advance(5)
+        harness.activity.idle.set(15)  // 通話の後に Mac を操作していない
+        try hook(harness, #"{"hook_event_name":"Stop","last_assistant_message":"通話の後の応答"}"#)
+        #expect(eventually { harness.ringer.rung.count == 1 })
+        #expect(try askUserQuestion(harness).stdout.contains("deny"))
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func 合成音声の実際の認識の往復で入力を終えずに発話が届く() async throws {
         let synthesizer = try SpeechSynthesizer()
