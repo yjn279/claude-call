@@ -1,0 +1,9 @@
+.build/
+DerivedData/
+.swiftpm/
+xcuserdata/
+.DS_Store
+Watch/Local.xcconfig
+*.p8
+config.json
+device.json
