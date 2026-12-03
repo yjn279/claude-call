@@ -44,7 +44,9 @@ public enum Command: String, CaseIterable, Sendable {
                 FileHandle.standardError.write(Data("setup: \(error)\n".utf8))
                 return 1
             }
-        case .relay, .channel, .hook:
+        case .relay:
+            return Relay.run(arguments: Array(arguments.dropFirst()))
+        case .channel, .hook:
             FileHandle.standardError.write(Data("\(command.rawValue): 未実装\n".utf8))
             return 1
         }
