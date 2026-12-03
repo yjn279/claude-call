@@ -34,6 +34,7 @@ final class FakeMCPClient {
     func send(_ object: [String: Any]) throws {
         var data = try JSONSerialization.data(withJSONObject: object)
         data.append(UInt8(ascii: "\n"))
+        _ = ignoreSIGPIPE
         stdin.fileHandleForWriting.write(data)
     }
 

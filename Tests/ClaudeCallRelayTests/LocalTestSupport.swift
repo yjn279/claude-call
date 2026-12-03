@@ -3,8 +3,12 @@ import Testing
 
 @testable import ClaudeCallRelay
 
+/// 子プロセスの標準入力へ書くテストが、相手の終了で SIGPIPE を受けて落ちないようにする（プロセスで 1 回）。
+let ignoreSIGPIPE: Void = { signal(SIGPIPE, SIG_IGN) }()
+
 /// 短い一時ディレクトリを HOME に見立てた設定の置き場所（Unix ソケットのパスは 104 バイト以内）。
 func makeTemporaryPaths() throws -> ConfigPaths {
+    _ = ignoreSIGPIPE
     let root = URL(fileURLWithPath: "/tmp/cc.\(UUID().uuidString.prefix(6))", isDirectory: true)
     let paths = ConfigPaths(home: root)
     try FileManager.default.createDirectory(at: paths.directory, withIntermediateDirectories: true,

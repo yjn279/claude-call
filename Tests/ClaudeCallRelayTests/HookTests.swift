@@ -22,6 +22,7 @@ private func runHook(home: URL, input: String) throws -> (status: Int32, stderr:
     process.standardError = stderr
     process.standardOutput = FileHandle.nullDevice
     try process.run()
+    _ = ignoreSIGPIPE
     stdin.fileHandleForWriting.write(Data(input.utf8))
     try stdin.fileHandleForWriting.close()
     let error = stderr.fileHandleForReading.readDataToEndOfFile()
