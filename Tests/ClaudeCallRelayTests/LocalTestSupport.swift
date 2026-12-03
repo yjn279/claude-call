@@ -19,7 +19,7 @@ func makeTemporaryPaths() throws -> ConfigPaths {
 /// 偽のチャネル。中継の Unix ソケットへ接続し、1 件ずつ送って 1 件の返事を読む。
 final class FakeChannel {
     let fd: Int32
-    private var buffer = Data()
+    var buffer = Data()
 
     init(socketPath: String) throws { fd = try UnixSocket.connect(path: socketPath) }
 

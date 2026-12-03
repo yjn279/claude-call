@@ -3,6 +3,14 @@ import Foundation
 
 /// 登録されているセッションの表。claude の PID ごとに 1 つ。
 final class SessionRegistry: @unchecked Sendable {
+    /// 答えを待っている許可依頼。
+    struct PendingPermission: Equatable, Sendable {
+        let requestId: String
+        let toolName: String
+        let description: String
+        let inputPreview: String
+    }
+
     struct Session {
         let id: String
         let pid: Int32
@@ -10,7 +18,7 @@ final class SessionRegistry: @unchecked Sendable {
         let connection: LocalConnection
         var busy = false
         var lastResponse: String?
-        var permissions: [String] = []
+        var permissions: [PendingPermission] = []
     }
 
     private var entries: [Session] = []
@@ -36,8 +44,12 @@ final class SessionRegistry: @unchecked Sendable {
         return id
     }
 
-    func unregister(connection: LocalConnection) {
-        lock.withLock { entries.removeAll { $0.connection === connection } }
+    /// 接続に結び付いたセッションを消し、消したセッションを返す。
+    @discardableResult
+    func unregister(connection: LocalConnection) -> Session? {
+        lock.withLock {
+            entries.firstIndex { $0.connection === connection }.map { entries.remove(at: $0) }
+        }
     }
 
     func sessionInfos() -> [SessionInfo] {
@@ -61,6 +73,17 @@ final class SessionRegistry: @unchecked Sendable {
                 if let entry = entries.first(where: { $0.pid == pid }) { return entry }
             }
             return nil
+        }
+    }
+
+    /// 保留中の許可依頼を取り除く。保留中だったときだけ true（答えは 1 回しか通らない）。
+    func removePermission(requestId: String, sessionID: String) -> Bool {
+        lock.withLock {
+            guard let index = entries.firstIndex(where: { $0.id == sessionID }),
+                let found = entries[index].permissions.firstIndex(where: { $0.requestId == requestId })
+            else { return false }
+            entries[index].permissions.remove(at: found)
+            return true
         }
     }
 

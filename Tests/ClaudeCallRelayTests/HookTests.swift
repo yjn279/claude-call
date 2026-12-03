@@ -4,14 +4,14 @@ import Testing
 @testable import ClaudeCallRelay
 
 /// ビルド済みの `claude-call`（テストバンドル（.xctest）と同じ場所にある）。
-private func executableURL() throws -> URL {
+func executableURL() throws -> URL {
     let argument = try #require(CommandLine.arguments.first { $0.contains(".xctest") })
     let bundle = String(argument[..<argument.range(of: ".xctest")!.upperBound])
     return URL(fileURLWithPath: bundle).deletingLastPathComponent().appendingPathComponent("claude-call")
 }
 
 /// 子プロセスとしてフックを動かし、終了コードと標準エラーを返す。
-private func runHook(home: URL, input: String) throws -> (status: Int32, stderr: String) {
+func runHook(home: URL, input: String) throws -> (status: Int32, stderr: String) {
     let process = Process()
     process.executableURL = try executableURL()
     process.arguments = ["hook"]

@@ -5,14 +5,16 @@ import Foundation
 final class LocalServer: @unchecked Sendable {
     let paths: ConfigPaths
     let registry: SessionRegistry
+    private let onEvent: @Sendable (SessionEvent) -> Void
     private var listenFD: Int32 = -1
     private var stopped = false
     private var connections: [LocalConnection] = []
     private let lock = NSLock()
 
-    init(paths: ConfigPaths, registry: SessionRegistry) {
+    init(paths: ConfigPaths, registry: SessionRegistry, onEvent: @escaping @Sendable (SessionEvent) -> Void = { _ in }) {
         self.paths = paths
         self.registry = registry
+        self.onEvent = onEvent
     }
 
     func start() throws {
@@ -71,7 +73,7 @@ final class LocalServer: @unchecked Sendable {
             }
             connection.send(reply)
         }
-        registry.unregister(connection: connection)
+        if let ended = registry.unregister(connection: connection) { onEvent(.ended(session: ended.id)) }
         lock.withLock { connections.removeAll { $0 === connection } }
         close(connection.fd)
     }
@@ -90,7 +92,17 @@ final class LocalServer: @unchecked Sendable {
             guard let id = message.requestId, PermissionRequestID.isValid(id) else {
                 return .failure("request_id の形式が正しくありません")
             }
-            registry.update(id: session.id) { if !$0.permissions.contains(id) { $0.permissions.append(id) } }
+            let permission = SessionRegistry.PendingPermission(
+                requestId: id, toolName: message.toolName ?? "", description: message.description ?? "",
+                inputPreview: message.inputPreview ?? "")
+            var added = false
+            registry.update(id: session.id) {
+                if !$0.permissions.contains(where: { $0.requestId == id }) {
+                    $0.permissions.append(permission)
+                    added = true
+                }
+            }
+            if added { onEvent(.permissionRequested(session: session.id, permission)) }
             return LocalMessage(.ok)
         case .hook:
             guard let session = registry.session(matchingAncestors: message.ancestors ?? []) else {
@@ -99,11 +111,16 @@ final class LocalServer: @unchecked Sendable {
             switch message.event {
             case "UserPromptSubmit":
                 registry.update(id: session.id) { $0.busy = true }
+                onEvent(.promptSubmitted(session: session.id))
             case "Stop":
+                var closed: [String] = []
                 registry.update(id: session.id) {
                     $0.busy = false
                     $0.lastResponse = message.message
+                    closed = $0.permissions.map(\.requestId)
+                    $0.permissions = []
                 }
+                onEvent(.stopped(session: session.id, text: message.message, closedPermissions: closed))
             default:
                 return .failure("扱わない出来事です: \(message.event ?? "（なし）")")
             }
