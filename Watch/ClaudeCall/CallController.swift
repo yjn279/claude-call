@@ -1,3 +1,4 @@
+@preconcurrency import AVFAudio
 @preconcurrency import CallKit
 import ClaudeCallKit
 import Foundation
@@ -38,6 +39,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var missedTask: Task<Void, Never>?
+    private let audio = CallAudio()
 
     init(api: RelayAPI) {
         self.api = api
@@ -146,6 +148,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         missedTask = nil
         receiveTask?.cancel()
         receiveTask = nil
+        audio.stop()
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         callUUID = nil
@@ -183,8 +186,8 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
                 switch try await task.receive() {
                 case let .string(text):
                     handle(text)
-                case .data:
-                    break // 通話音声は M10 で扱う
+                case let .data(data):
+                    do { try audio.play(data) } catch { fail("音声を再生できません: \(error)", uuid: uuid) }
                 @unknown default:
                     break
                 }
@@ -209,7 +212,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
             captions.append(CaptionLine(speaker: speaker, text: text))
             if captions.count > Self.maxCaptions { captions.removeFirst(captions.count - Self.maxCaptions) }
         case .flush:
-            break // 再生待ちの破棄は M10 で扱う
+            audio.flush()
         case let .permission(requestId, toolName, description, inputPreview):
             permission = PermissionPrompt(requestId: requestId, toolName: toolName,
                                           description: description, inputPreview: inputPreview)
@@ -258,9 +261,25 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         }
     }
 
+    nonisolated func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        MainActor.assumeIsolated {
+            guard let socket, let uuid = callUUID else { return }
+            do {
+                try audio.start { data in socket.send(.data(data)) { _ in } } // 送れなければ受信側が切断を検出する
+            } catch {
+                fail("音声を開始できません: \(error)", uuid: uuid)
+            }
+        }
+    }
+
+    nonisolated func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        MainActor.assumeIsolated { audio.stop() }
+    }
+
     nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
         MainActor.assumeIsolated {
             isMuted = action.isMuted
+            audio.isMuted = action.isMuted
             action.fulfill()
         }
     }
