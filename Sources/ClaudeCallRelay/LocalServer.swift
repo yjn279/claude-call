@@ -77,7 +77,10 @@ final class LocalServer: @unchecked Sendable {
             }
             connection.send(reply)
         }
-        if let ended = registry.unregister(connection: connection) { onEvent(.ended(session: ended.id)) }
+        if let ended = registry.unregister(connection: connection) {
+            EventLog.write("セッション解除: \(ended.project)（\(EventLog.short(ended.id))）")
+            onEvent(.ended(session: ended.id))
+        }
         lock.withLock { connections.removeAll { $0 === connection } }
         close(connection.fd)
     }
@@ -90,6 +93,7 @@ final class LocalServer: @unchecked Sendable {
             }
             guard registry.session(for: connection) == nil else { return .failure("この接続はすでに登録済みです") }
             let id = registry.register(pid: pid, projectDirectory: directory, connection: connection)
+            EventLog.write("セッション登録: \(registry.session(id: id)?.project ?? "")（\(EventLog.short(id))、pid \(pid)）")
             onEvent(.registered(session: id))
             return LocalMessage(.ok)
         case .permissionRequest:
@@ -107,14 +111,19 @@ final class LocalServer: @unchecked Sendable {
                     added = true
                 }
             }
-            if added { onEvent(.permissionRequested(session: session.id, permission)) }
+            if added {
+                EventLog.write("許可依頼が到着: \(session.project) \(permission.toolName)（\(id)）")
+                onEvent(.permissionRequested(session: session.id, permission))
+            }
             return LocalMessage(.ok)
         case .hook:
             guard let session = registry.session(matchingAncestors: message.ancestors ?? []) else {
+                EventLog.write("フック \(message.event ?? "（なし）"): 該当するセッションがありません")
                 return .failure("該当するセッションがありません")
             }
             switch message.event {
             case "UserPromptSubmit":
+                EventLog.write("フック UserPromptSubmit: \(session.project)")
                 registry.update(id: session.id) { $0.busy = true }
                 onEvent(.promptSubmitted(session: session.id))
             case "Stop":
@@ -125,13 +134,17 @@ final class LocalServer: @unchecked Sendable {
                     closed = $0.permissions.map(\.requestId)
                     $0.permissions = []
                 }
+                EventLog.write(
+                    "フック Stop: \(session.project) 応答 \(message.message?.count ?? 0) 文字、破棄した許可依頼 \(closed.count) 件")
                 onEvent(.stopped(session: session.id, text: message.message, closedPermissions: closed))
             case "PreToolUse":
                 guard message.toolName == "AskUserQuestion" else {
                     return .failure("扱わない道具です: \(message.toolName ?? "（なし）")")
                 }
                 var reply = LocalMessage(.ok)
-                if shouldDenyQuestion(session.id) {
+                let deny = shouldDenyQuestion(session.id)
+                EventLog.write("フック PreToolUse AskUserQuestion: \(session.project) \(deny ? "拒否" : "許可")")
+                if deny {
                     reply.decision = "deny"
                     reply.reason = Switchboard.denyReason
                 } else {

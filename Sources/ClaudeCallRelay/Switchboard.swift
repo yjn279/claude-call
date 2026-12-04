@@ -134,6 +134,9 @@ final class Switchboard: @unchecked Sendable {
     private func refresh() -> Bool {
         let away = isAway()
         if wasAway, !away { items.removeAll { $0.text != nil } }
+        if away != wasAway {
+            EventLog.write("離席判定: \(away ? "離席" : "在席")（操作から \(Int(activity.idleSeconds())) 秒、ロック \(activity.isScreenLocked() ? "中" : "なし")）")
+        }
         wasAway = away
         items.removeAll { item in
             guard let session = registry.session(id: item.session) else { return true }
@@ -152,13 +155,14 @@ final class Switchboard: @unchecked Sendable {
         else { return }
         for index in items.indices where items[index].session == oldest.session { items[index].notified = true }
         lastRing = current
+        EventLog.write("着信: \(session.project) を鳴らします")
         let payload = VoIPPushPayload(session: session.id, project: session.project)
         let ringer = ringer
         Task {
             do {
                 try await ringer.ring(payload)
             } catch {
-                FileHandle.standardError.write(Data("着信: 送れませんでした: \(error)\n".utf8))
+                EventLog.write("着信: 送れませんでした: \(error)")
             }
         }
     }

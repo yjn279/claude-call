@@ -26,22 +26,27 @@ final class PushRegistrar: NSObject, ObservableObject, PKPushRegistryDelegate {
 
     nonisolated func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
         let token = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
+        Log.push.notice("PushKit のトークンを取得しました（\(token.count) 文字）")
         Task { @MainActor in
             do {
                 try await api.registerDevice(token: token)
+                Log.push.notice("端末の登録に成功しました")
                 registrationStatus = "登録済み"
             } catch {
+                Log.push.error("端末の登録に失敗しました: \(String(describing: error), privacy: .public)")
                 registrationStatus = "未登録（\(error)）"
             }
         }
     }
 
     nonisolated func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        Log.push.notice("PushKit のトークンが無効になりました")
         Task { @MainActor in registrationStatus = "未登録" }
     }
 
     nonisolated func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
                                   for type: PKPushType, completion: @escaping () -> Void) {
+        Log.push.notice("VoIP プッシュを受信しました")
         MainActor.assumeIsolated {
             calls.reportIncoming(dictionary: payload.dictionaryPayload)
         }

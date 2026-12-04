@@ -51,6 +51,7 @@ final class CallController: @unchecked Sendable {
     private static let chunkBytes = 32_000
 
     let sessionID: String
+    var heldCount: Int { heldResponses.count }
     private let peer: WebSocketPeer
     private let registry: SessionRegistry
     private let synthesizer: CallSynthesizer
@@ -196,6 +197,7 @@ final class CallController: @unchecked Sendable {
     /// 認識した発話をセッションへ届ける。作業中なら、キューに入ることを伝える。
     private func deliver(_ text: String) {
         guard let session = registry.session(id: sessionID) else { return }
+        EventLog.write("発話確定: \(EventLog.preview(text))")
         send(.caption(speaker: .user, text: text))
         registry.update(id: sessionID) { $0.busy = true }
         session.connection.send(.utterance(text))
@@ -214,9 +216,10 @@ final class CallController: @unchecked Sendable {
                 registry.removePermission(requestId: requestId, sessionID: sessionID),
                 let session = registry.session(id: sessionID)
             else {
-                Self.log("保留中でない許可の答えを捨てました")
+                EventLog.write("許可の答えを破棄: 保留中ではありません（\(requestId)）")
                 return
             }
+            EventLog.write("許可の答え: \(behavior.rawValue)（\(requestId)）")
             session.connection.send(.permissionAnswer(requestId: requestId, behavior: behavior.rawValue))
             if session.busy { startTone() }
         }
@@ -238,6 +241,7 @@ final class CallController: @unchecked Sendable {
     /// 読み上げと読み上げ待ちを捨てる。
     private func flush() {
         generation.set(generation.get() + 1)
+        EventLog.write("割り込み: 読み上げを止めました")
         send(.flush)
     }
 
@@ -249,6 +253,7 @@ final class CallController: @unchecked Sendable {
         for await (queued, text) in speechStream {
             guard queued == generation.get() else { continue }
             do {
+                EventLog.write("読み上げ開始: \(text.count) 文字")
                 let pcm = try await synthesizer.synthesize(text)
                 var offset = 0
                 while offset < pcm.count, queued == generation.get() {
@@ -280,7 +285,7 @@ final class CallController: @unchecked Sendable {
     }
 
     private static func log(_ text: String) {
-        FileHandle.standardError.write(Data("call: \(text)\n".utf8))
+        EventLog.write("通話: \(text)")
     }
 }
 
@@ -315,12 +320,14 @@ final class CallHub: @unchecked Sendable {
                 onFinish: { [self] controller in
                     lock.withLock {
                         if current === controller {
+                            EventLog.write("通話終了: \(registry.session(id: controller.sessionID)?.project ?? "（セッション終了済み）")")
                             current = nil
                             switchboard.callEnded()
                         }
                     }
                 })
             current = controller
+            EventLog.write("通話開始: \(registry.session(id: sessionID)?.project ?? "")、保留していた応答 \(controller.heldCount) 件")
             controller.start()
         }
     }
