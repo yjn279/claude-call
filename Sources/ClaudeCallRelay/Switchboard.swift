@@ -38,6 +38,7 @@ final class Switchboard: @unchecked Sendable {
     private var items: [Item] = []
     private var wasAway = false
     private var lastRing: Date?
+    private var lastSkip: String?
     private var callSession: String?
     private var lastCallStart: Date?
     private var poller: Task<Void, Never>?
@@ -146,15 +147,26 @@ final class Switchboard: @unchecked Sendable {
         return away
     }
 
+    /// 鳴らさなかった理由を、変わったときだけ記録する（離席判定の周期ごとには出さない）。
+    private func skip(_ reason: String) {
+        guard reason != lastSkip else { return }
+        lastSkip = reason
+        EventLog.write("着信: 鳴らしません（\(reason)）")
+    }
+
     private func ringIfDue(away: Bool) {
-        guard away, callSession == nil else { return }
+        guard away else { return skip("在席中") }
+        guard callSession == nil else { return skip("通話中") }
         let current = now()
-        if let last = lastRing, current.timeIntervalSince(last) < Self.ringInterval { return }
+        if let last = lastRing, current.timeIntervalSince(last) < Self.ringInterval {
+            return skip("前回の着信から \(Int(Self.ringInterval)) 秒以内")
+        }
         guard let oldest = items.first(where: { !$0.notified }),
             let session = registry.session(id: oldest.session)
-        else { return }
+        else { return skip("未通知の項目なし") }
         for index in items.indices where items[index].session == oldest.session { items[index].notified = true }
         lastRing = current
+        lastSkip = nil
         EventLog.write("着信: \(session.project) を鳴らします")
         let payload = VoIPPushPayload(session: session.id, project: session.project)
         let ringer = ringer
@@ -162,7 +174,7 @@ final class Switchboard: @unchecked Sendable {
             do {
                 try await ringer.ring(payload)
             } catch {
-                EventLog.write("着信: 送れませんでした: \(error)")
+                EventLog.write("着信: 送れませんでした: \(EventLog.describe(error))")
             }
         }
     }

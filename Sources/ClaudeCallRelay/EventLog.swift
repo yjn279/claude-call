@@ -23,6 +23,13 @@ enum EventLog {
         return line.count > limit ? "\(line.prefix(limit))…（\(line.count) 文字）" : line
     }
 
+    /// 失敗の説明。URL を含む情報（APNs の送信先は端末トークンを含む）は載せない。
+    static func describe(_ error: Error) -> String {
+        if error is ConfigError { return "\(error)" }
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+    }
+
     /// セッション ID の先頭 8 文字。
     static func short(_ id: String) -> String { String(id.prefix(8)) }
 }

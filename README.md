@@ -197,8 +197,8 @@ Apple Watch ── HTTPS / WebSocket ── Cloudflare Tunnel ── 中継（Ma
 
 手順の成否は、出来事の記録で判定する。
 
-- **中継**: `~/Library/Logs/claude-call/relay.log`（`tail -f` で追う）。1 出来事 1 行で、時刻（`yyyy-MM-dd HH:mm:ss.SSS`）に続けて内容が並ぶ。セッションの登録・解除、端末トークンの登録、着信の判断と APNs の結果（HTTP ステータスと理由）、通話の開始・終了、確定した発話（先頭 30 文字）、割り込み、読み上げの開始、許可依頼の到着・回答・破棄、フックの判定、離席判定の切り替わりが出る。
-- **Watch**: `os.Logger` で記録する。Mac の Console.app で Watch を選び、検索欄で `subsystem:<バンドル ID>` を指定する（`category:push` `call` `socket` `audio` でさらに絞れる）。ターミナルでは `log stream --predicate 'subsystem == "<バンドル ID>"'` でも読める。PushKit のトークン取得と端末の登録、VoIP プッシュの受信と着信の報告、CallKit の各動作、WebSocket の接続・切断、音声エンジンの開始・停止が出る。
+- **中継**: `~/Library/Logs/claude-call/relay.log`（`tail -f` で追う）。1 出来事 1 行で、時刻（`yyyy-MM-dd HH:mm:ss.SSS`）に続けて内容が並ぶ。セッションの登録・解除、端末トークンの登録、着信の判断（鳴らす、または鳴らさない理由。在席中・通話中・前回の着信から 60 秒以内・未通知の項目なし。理由が変わったときだけ出る）と APNs の結果（HTTP ステータスと理由。端末が未登録のときは送信失敗の行にそう出る）、通話の開始・終了、確定した発話（先頭 30 文字）、割り込み、読み上げの開始、許可依頼の到着・回答・破棄、フックの判定、離席判定の切り替わり（離席・在席）が出る。
+- **Watch**: `os.Logger` で記録する。Mac の Console.app で Watch を選び、検索欄で `subsystem:<バンドル ID>` を指定する（`category:push` `call` `socket` `audio` でさらに絞れる）。ターミナルでは `log stream --predicate 'subsystem == "<バンドル ID>"'` でも読める。PushKit の登録開始とトークン取得（無ければ失敗）、端末の登録、VoIP プッシュの受信と着信の報告、CallKit の各動作、WebSocket の接続・切断、音声エンジンの開始・停止が出る。
 
 待ち時間の目標: 割り込みから再生停止まで約 1 秒以内、Stop の受信から読み上げ開始まで約 2 秒以内、話し終えてから送信まで約 1.5 秒以内。
 

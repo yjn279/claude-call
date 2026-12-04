@@ -21,6 +21,7 @@ final class PushRegistrar: NSObject, ObservableObject, PKPushRegistryDelegate {
         let registry = PKPushRegistry(queue: .main)
         registry.delegate = self
         registry.desiredPushTypes = [.voIP]
+        Log.push.notice("PushKit の登録を始めました")
         self.registry = registry
     }
 
