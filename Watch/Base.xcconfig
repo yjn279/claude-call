@@ -1,0 +1,15 @@
+// コミットする設定。接続先・署名・bundle id は Local.xcconfig（git 管理外）で与える。
+// Local.xcconfig は `claude-call setup` が作る ~/.config/claude-call/watch.xcconfig へのシンボリックリンク。
+#include "Local.xcconfig"
+
+SDKROOT = watchos
+WATCHOS_DEPLOYMENT_TARGET = 26.0
+SWIFT_VERSION = 5.0
+TARGETED_DEVICE_FAMILY = 4
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_ENTITLEMENTS = ClaudeCall/ClaudeCall.entitlements
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = ClaudeCall/Info.plist
+PRODUCT_NAME = ClaudeCall
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>WKApplication</key>
+	<true/>
+	<key>WKWatchOnly</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>voip</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Claude Code との通話で、あなたの声を Mac へ送るためにマイクを使います。</string>
+	<key>ClaudeCallHost</key>
+	<string>$(CLAUDE_CALL_HOST)</string>
+	<key>ClaudeCallToken</key>
+	<string>$(CLAUDE_CALL_TOKEN)</string>
+</dict>
+</plist>

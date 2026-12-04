@@ -1,0 +1,138 @@
+@preconcurrency import AVFAudio
+import ClaudeCallKit
+import CoreMedia
+import Foundation
+import Speech
+
+public enum RecognizerError: Error, CustomStringConvertible {
+    case modelNotInstalled(String)
+    case noAudioFormat
+
+    public var description: String {
+        switch self {
+        case let .modelNotInstalled(id): "音声認識のモデル（\(id)）が入っていない。システム設定の音声入力で追加する"
+        case .noAudioFormat: "音声認識の入力形式を決められない"
+        }
+    }
+}
+
+/// 発話の検出結果。
+public enum UtteranceEvent: Equatable, Sendable {
+    /// ひと続きの発話の最初の空でない認識結果。
+    case speechStarted
+    /// 無音で区切られた 1 件分の発話。
+    case utterance(String)
+}
+
+/// 通話音声（16 kHz・モノラル・Int16）を受け取り、`SpeechTranscriber`（暫定結果あり）で認識して、
+/// 話し始めと区切られた発話を `events` に流す。入力を終えなくても、無音が続けば発話が出る。
+public actor SpeechRecognizer {
+    public static let locale = Locale(identifier: "ja_JP")
+
+    public nonisolated let events: AsyncStream<UtteranceEvent>
+    private let eventContinuation: AsyncStream<UtteranceEvent>.Continuation
+    private let now: @Sendable () -> Date
+    private let transcriber: SpeechTranscriber
+    private let analyzer: SpeechAnalyzer
+    private let format: AVAudioFormat
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private var segmenter: UtteranceSegmenter
+    private var tasks: [Task<Void, Never>] = []
+
+    private var finals: [(end: Double, text: String)] = []
+    private var volatile: (end: Double, text: String)?
+    private var consumedUntil = 0.0
+    private var fedSeconds = 0.0
+
+    /// ja_JP のモデルが入っていなければ例外を投げる。
+    public static func verifyModel() async throws {
+        let installed = await SpeechTranscriber.installedLocales
+        guard installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
+            throw RecognizerError.modelNotInstalled(locale.identifier)
+        }
+    }
+
+    public init(silence: TimeInterval = 1.0, now: @escaping @Sendable () -> Date = { Date() }) async throws {
+        try await Self.verifyModel()
+        self.now = now
+        segmenter = UtteranceSegmenter(silence: silence)
+        (events, eventContinuation) = AsyncStream<UtteranceEvent>.makeStream()
+
+        transcriber = SpeechTranscriber(locale: Self.locale, transcriptionOptions: [],
+                                        reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+        analyzer = SpeechAnalyzer(modules: [transcriber])
+        guard let best = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw RecognizerError.noAudioFormat
+        }
+        format = best
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        input = continuation
+        try await analyzer.start(inputSequence: stream)
+        tasks = [
+            Task { [transcriber] in
+                do {
+                    for try await result in transcriber.results {
+                        self.receive(result)
+                    }
+                } catch {
+                    FileHandle.standardError.write(Data("音声認識の失敗: \(error)\n".utf8))
+                }
+            },
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    await self.poll()
+                }
+            },
+        ]
+    }
+
+    /// 通話音声のバイト列を認識器へ送る。
+    public func append(_ data: Data) throws {
+        let wire = try PCM.buffer(from: data)
+        let buffer = try PCM.buffer(from: data, format: format)
+        input.yield(AnalyzerInput(buffer: buffer))
+        fedSeconds += Double(wire.frameLength) / PCM.sampleRate
+    }
+
+    /// 通話の終了。認識途中の発話を確定させて返し、認識器を止める。
+    public func finish() async throws -> String? {
+        input.finish()
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        await tasks[0].value
+        tasks[1].cancel()
+        let text = currentText()
+        _ = segmenter.update(text: text, at: now())
+        let rest = segmenter.finish()
+        eventContinuation.finish()
+        return rest
+    }
+
+    private func receive(_ result: SpeechTranscriber.Result) {
+        let end = result.range.end.seconds
+        guard end > consumedUntil else { return }
+        let text = String(result.text.characters)
+        if result.isFinal {
+            finals.append((end, text))
+            volatile = nil
+        } else {
+            volatile = (end, text)
+        }
+        if segmenter.update(text: currentText(), at: now()) {
+            eventContinuation.yield(.speechStarted)
+        }
+    }
+
+    private func poll() async {
+        guard let utterance = segmenter.poll(at: now()) else { return }
+        consumedUntil = fedSeconds
+        finals.removeAll()
+        volatile = nil
+        eventContinuation.yield(.utterance(utterance))
+        try? await analyzer.finalize(through: CMTime(seconds: fedSeconds, preferredTimescale: 16_000))
+    }
+
+    private func currentText() -> String {
+        (finals.map(\.text) + (volatile.map { [$0.text] } ?? [])).joined()
+    }
+}
