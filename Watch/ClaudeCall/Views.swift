@@ -77,12 +77,19 @@ struct CallView: View {
                 Text(message).font(.footnote).foregroundStyle(.red)
             }
             if let prompt = calls.permission {
-                VStack {
-                    Text("許可: \(prompt.toolName)").font(.footnote)
-                    Text(prompt.description).font(.footnote).lineLimit(3)
-                    HStack {
-                        Button("拒否") { calls.decide(.deny) }.tint(.red)
-                        Button("許可") { calls.decide(.allow) }.tint(.green)
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        Text("実行される内容（\(prompt.toolName)）").font(.footnote).bold()
+                        Text(prompt.inputPreview).font(.footnote.monospaced())
+                        Text("説明（Claude による）: \(prompt.description)").font(.footnote).foregroundStyle(.secondary)
+                        if calls.waitingPermissions > 0 {
+                            Text("ほかに \(calls.waitingPermissions) 件待っています").font(.footnote)
+                        }
+                        HStack {
+                            Button("拒否") { calls.decide(requestId: prompt.requestId, .deny) }.tint(.red)
+                            Button("許可") { calls.decide(requestId: prompt.requestId, .allow) }.tint(.green)
+                        }
+                        .disabled(!calls.canDecide)
                     }
                 }
             } else {

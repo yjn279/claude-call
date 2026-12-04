@@ -270,6 +270,7 @@ struct EndToEndTests {
         }
         #expect(heard?.contains("テスト") == true)
         #expect(!watch.closed)
-        #expect(watch.captions.contains { $0.0 == .user && $0.1.contains("テスト") })
+        // 字幕（Watch への WebSocket）と発話（チャネル）は別の経路なので、字幕は届くのを待つ。
+        #expect(eventually { watch.captions.contains { $0.0 == .user && $0.1.contains("テスト") } })
     }
 }

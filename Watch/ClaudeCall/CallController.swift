@@ -9,20 +9,17 @@ struct CaptionLine: Identifiable {
     let text: String
 }
 
-struct PermissionPrompt: Equatable {
-    let requestId: String
-    let toolName: String
-    let description: String
-    let inputPreview: String
-}
-
 /// CallKit の通話と、中継との WebSocket。
 @MainActor
 final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     @Published private(set) var project: String?
     @Published private(set) var startedAt: Date?
     @Published private(set) var captions: [CaptionLine] = []
+    /// いま見せている許可依頼。ほかの依頼は `waitingPermissions` に並ぶ。
     @Published private(set) var permission: PermissionPrompt?
+    @Published private(set) var waitingPermissions = 0
+    /// 見せている依頼が切り替わってから少し待つまで、答えを受け付けない。
+    @Published private(set) var canDecide = false
     @Published private(set) var isMuted = false
     @Published private(set) var errorMessage: String?
 
@@ -39,6 +36,8 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var missedTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
+    private var permissions = PermissionQueue()
     private let audio = CallAudio()
 
     init(api: RelayAPI) {
@@ -75,10 +74,27 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         request(CXSetMutedCallAction(call: uuid, muted: !isMuted), uuid: uuid)
     }
 
-    func decide(_ behavior: PermissionBehavior) {
-        guard let prompt = permission else { return }
-        permission = nil
+    /// ボタンが描画した依頼の `requestId` を受け取り、いま見せている依頼と一致するときだけ答える。
+    func decide(requestId: String, _ behavior: PermissionBehavior) {
+        guard let prompt = permissions.take(requestId: requestId, now: Date()) else { return }
+        permissionsChanged()
         send(.permissionDecision(requestId: prompt.requestId, behavior: behavior))
+    }
+
+    /// 待ち行列の変更を画面へ反映する。見せる依頼が変わったときだけ、答えの受付を待ち直す。
+    private func permissionsChanged() {
+        waitingPermissions = max(permissions.prompts.count - 1, 0)
+        guard permissions.current?.requestId != permission?.requestId else { return }
+        settleTask?.cancel()
+        settleTask = nil
+        permission = permissions.current
+        canDecide = false
+        guard permission != nil else { return }
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(PermissionQueue.settleInterval))
+            guard !Task.isCancelled else { return }
+            self?.canDecide = true
+        }
     }
 
     private func request(_ action: CXAction, uuid: UUID) {
@@ -139,7 +155,8 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         self.project = project
         startedAt = nil
         captions = []
-        permission = nil
+        permissions.removeAll()
+        permissionsChanged()
         isMuted = false
     }
 
@@ -155,7 +172,8 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         sessionId = nil
         project = nil
         startedAt = nil
-        permission = nil
+        permissions.removeAll()
+        permissionsChanged()
     }
 
     private func fail(_ message: String, uuid: UUID) {
@@ -214,10 +232,12 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         case .flush:
             audio.flush()
         case let .permission(requestId, toolName, description, inputPreview):
-            permission = PermissionPrompt(requestId: requestId, toolName: toolName,
-                                          description: description, inputPreview: inputPreview)
+            permissions.add(PermissionPrompt(requestId: requestId, toolName: toolName,
+                                             description: description, inputPreview: inputPreview), now: Date())
+            permissionsChanged()
         case let .permissionClosed(requestId):
-            if permission?.requestId == requestId { permission = nil }
+            permissions.remove(requestId: requestId, now: Date())
+            permissionsChanged()
         }
     }
 
