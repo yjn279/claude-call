@@ -82,7 +82,7 @@ public actor SpeechRecognizer {
                         self.receive(result)
                     }
                 } catch {
-                    FileHandle.standardError.write(Data("音声認識の失敗: \(error)\n".utf8))
+                    Self.report(error)
                 }
             },
             Task {
@@ -138,7 +138,7 @@ public actor SpeechRecognizer {
         // 結果の到着待ちなのか区別できない。そこで、送った音声すべての認識を出させてから、なお変化がなければ確定する。
         if probedChange != segmenter.lastChange {
             probedChange = segmenter.lastChange
-            try? await analyzer.finalize(through: CMTime(seconds: fedSeconds, preferredTimescale: 16_000))
+            await finalizeFedAudio()
             return
         }
         guard let utterance = segmenter.poll(at: now()) else { return }
@@ -147,7 +147,20 @@ public actor SpeechRecognizer {
         finals.removeAll()
         volatile = nil
         eventContinuation.yield(.utterance(utterance))
-        try? await analyzer.finalize(through: CMTime(seconds: fedSeconds, preferredTimescale: 16_000))
+        await finalizeFedAudio()
+    }
+
+    private func finalizeFedAudio() async {
+        do {
+            try await analyzer.finalize(through: CMTime(seconds: fedSeconds, preferredTimescale: 16_000))
+        } catch {
+            Self.report(error)
+        }
+    }
+
+    private static func report(_ error: Error) {
+        FileHandle.standardError.write(Data("音声認識の失敗: \(error)\n".utf8))
+        EventLog.write("音声認識の失敗: \(error)")
     }
 
     private static func rms(_ data: Data) -> Double {
