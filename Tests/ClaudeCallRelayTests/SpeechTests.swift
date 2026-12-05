@@ -150,4 +150,19 @@ struct SpeechTests {
         #expect(heard?.contains("テスト") == true)
         _ = try await recognizer.finish()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func 無音だけでは発話も話し始めも出ない() async throws {
+        let recognizer = try await SpeechRecognizer()
+        let chunk = 3_200  // 100 ms
+        for _ in 0..<200 {  // 20 秒
+            try await recognizer.append(Data(count: chunk))
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let rest = try await recognizer.finish()
+        var events: [UtteranceEvent] = []
+        for await event in recognizer.events { events.append(event) }
+        #expect(events.isEmpty)
+        #expect(rest == nil)
+    }
 }
