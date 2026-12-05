@@ -43,6 +43,13 @@ public actor SpeechRecognizer {
     private var volatile: (end: Double, text: String)?
     private var consumedUntil = 0.0
     private var fedSeconds = 0.0
+    private var probedChange: Date?
+    /// 前回の発話の確定以降に、声の大きさの音声を受け取ったか。
+    private var heardVoice = false
+
+    /// 声とみなす音量（Int16 の二乗平均平方根）。これを下回る音声だけが続くときは、認識器が無音から
+    /// 言葉を作る（「あ」「はい。」など）ことがあるので、結果を捨てる。
+    static let voiceLevel = 300.0
 
     /// ja_JP のモデルが入っていなければ例外を投げる。
     public static func verifyModel() async throws {
@@ -93,6 +100,7 @@ public actor SpeechRecognizer {
         let buffer = try PCM.buffer(from: data, format: format)
         input.yield(AnalyzerInput(buffer: buffer))
         fedSeconds += Double(wire.frameLength) / PCM.sampleRate
+        if Self.rms(data) >= Self.voiceLevel { heardVoice = true }
     }
 
     /// 通話の終了。認識途中の発話を確定させて返し、認識器を止める。
@@ -109,6 +117,7 @@ public actor SpeechRecognizer {
     }
 
     private func receive(_ result: SpeechTranscriber.Result) {
+        guard heardVoice else { return }
         let end = result.range.end.seconds
         guard end > consumedUntil else { return }
         let text = String(result.text.characters)
@@ -124,12 +133,32 @@ public actor SpeechRecognizer {
     }
 
     private func poll() async {
+        guard segmenter.isSilent(at: now()) else { return }
+        // 認識器は結果を約 1 秒ごとにまとめて返す。結果の変化が止まっただけでは、話が終わったのか
+        // 結果の到着待ちなのか区別できない。そこで、送った音声すべての認識を出させてから、なお変化がなければ確定する。
+        if probedChange != segmenter.lastChange {
+            probedChange = segmenter.lastChange
+            try? await analyzer.finalize(through: CMTime(seconds: fedSeconds, preferredTimescale: 16_000))
+            return
+        }
         guard let utterance = segmenter.poll(at: now()) else { return }
+        heardVoice = false
         consumedUntil = fedSeconds
         finals.removeAll()
         volatile = nil
         eventContinuation.yield(.utterance(utterance))
         try? await analyzer.finalize(through: CMTime(seconds: fedSeconds, preferredTimescale: 16_000))
+    }
+
+    private static func rms(_ data: Data) -> Double {
+        let count = data.count / 2
+        guard count > 0 else { return 0 }
+        var sum = 0.0
+        for i in 0..<count {
+            let sample = Double(Int16(bitPattern: UInt16(data[data.startIndex + 2 * i]) | UInt16(data[data.startIndex + 2 * i + 1]) << 8))
+            sum += sample * sample
+        }
+        return (sum / Double(count)).squareRoot()
     }
 
     private func currentText() -> String {

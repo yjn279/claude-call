@@ -6,7 +6,8 @@ public struct UtteranceSegmenter: Sendable {
     /// 認識結果が変化しなくなってから発話を確定するまでの秒数。
     public let silence: TimeInterval
     private var text = ""
-    private var lastChange: Date?
+    /// 認識結果が最後に変化した時刻。発話の途中でなければ nil。
+    public private(set) var lastChange: Date?
 
     public init(silence: TimeInterval = 1.0) {
         self.silence = silence
@@ -25,10 +26,15 @@ public struct UtteranceSegmenter: Sendable {
         return started
     }
 
+    /// 最後の変化から `silence` 秒以上たっているか。
+    public func isSilent(at now: Date) -> Bool {
+        guard let lastChange else { return false }
+        return now.timeIntervalSince(lastChange) >= silence
+    }
+
     /// 最後の変化から `silence` 秒以上たっていれば、その時点の文を 1 件の発話として返す。
     public mutating func poll(at now: Date) -> String? {
-        guard let lastChange, now.timeIntervalSince(lastChange) >= silence else { return nil }
-        return take()
+        isSilent(at: now) ? take() : nil
     }
 
     /// 通話の終了などで、認識途中の発話をその場で確定する。
