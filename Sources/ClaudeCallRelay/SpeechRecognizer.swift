@@ -44,11 +44,10 @@ public actor SpeechRecognizer {
     private var consumedUntil = 0.0
     private var fedSeconds = 0.0
     private var probedChange: Date?
-    /// 前回の発話の確定以降に、声の大きさの音声を受け取ったか。
-    private var heardVoice = false
+    /// 声の大きさの音声が最後に終わった時刻（送った音声の先頭からの秒数）。
+    private var voiceEnd = 0.0
 
-    /// 声とみなす音量（Int16 の二乗平均平方根）。これを下回る音声だけが続くときは、認識器が無音から
-    /// 言葉を作る（「あ」「はい。」など）ことがあるので、結果を捨てる。
+    /// 声とみなす音量（Int16 の二乗平均平方根）。
     static let voiceLevel = 300.0
 
     /// ja_JP のモデルが入っていなければ例外を投げる。
@@ -100,7 +99,7 @@ public actor SpeechRecognizer {
         let buffer = try PCM.buffer(from: data, format: format)
         input.yield(AnalyzerInput(buffer: buffer))
         fedSeconds += Double(wire.frameLength) / PCM.sampleRate
-        if Self.rms(data) >= Self.voiceLevel { heardVoice = true }
+        if Self.rms(data) >= Self.voiceLevel { voiceEnd = fedSeconds }
     }
 
     /// 通話の終了。認識途中の発話を確定させて返し、認識器を止める。
@@ -117,7 +116,8 @@ public actor SpeechRecognizer {
     }
 
     private func receive(_ result: SpeechTranscriber.Result) {
-        guard heardVoice else { return }
+        // 認識器は無音から言葉を作る（「あ」「はい。」など）ことがあるので、声のない区間だけの結果は捨てる。
+        guard result.range.start.seconds < voiceEnd else { return }
         let end = result.range.end.seconds
         guard end > consumedUntil else { return }
         let text = String(result.text.characters)
@@ -133,7 +133,8 @@ public actor SpeechRecognizer {
     }
 
     private func poll() async {
-        guard segmenter.isSilent(at: now()) else { return }
+        // 結果の変化が止まり、かつ声も止んでいるときだけ確定へ進む。話の途中で認識結果の到着が遅れただけでは確定しない。
+        guard segmenter.isSilent(at: now()), fedSeconds - voiceEnd >= segmenter.silence else { return }
         // 認識器は結果を約 1 秒ごとにまとめて返す。結果の変化が止まっただけでは、話が終わったのか
         // 結果の到着待ちなのか区別できない。そこで、送った音声すべての認識を出させてから、なお変化がなければ確定する。
         if probedChange != segmenter.lastChange {
@@ -142,7 +143,6 @@ public actor SpeechRecognizer {
             return
         }
         guard let utterance = segmenter.poll(at: now()) else { return }
-        heardVoice = false
         consumedUntil = fedSeconds
         finals.removeAll()
         volatile = nil
