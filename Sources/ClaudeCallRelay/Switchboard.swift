@@ -38,6 +38,7 @@ final class Switchboard: @unchecked Sendable {
     private var items: [Item] = []
     private var wasAway = false
     private var lastRing: Date?
+    private var lastSkip: String?
     private var callSession: String?
     private var lastCallStart: Date?
     private var poller: Task<Void, Never>?
@@ -134,6 +135,9 @@ final class Switchboard: @unchecked Sendable {
     private func refresh() -> Bool {
         let away = isAway()
         if wasAway, !away { items.removeAll { $0.text != nil } }
+        if away != wasAway {
+            EventLog.write("離席判定: \(away ? "離席" : "在席")（操作から \(Int(activity.idleSeconds())) 秒、ロック \(activity.isScreenLocked() ? "中" : "なし")）")
+        }
         wasAway = away
         items.removeAll { item in
             guard let session = registry.session(id: item.session) else { return true }
@@ -143,22 +147,34 @@ final class Switchboard: @unchecked Sendable {
         return away
     }
 
+    /// 鳴らさなかった理由を、変わったときだけ記録する（離席判定の周期ごとには出さない）。
+    private func skip(_ reason: String) {
+        guard reason != lastSkip else { return }
+        lastSkip = reason
+        EventLog.write("着信: 鳴らしません（\(reason)）")
+    }
+
     private func ringIfDue(away: Bool) {
-        guard away, callSession == nil else { return }
+        guard away else { return skip("在席中") }
+        guard callSession == nil else { return skip("通話中") }
         let current = now()
-        if let last = lastRing, current.timeIntervalSince(last) < Self.ringInterval { return }
+        if let last = lastRing, current.timeIntervalSince(last) < Self.ringInterval {
+            return skip("前回の着信から \(Int(Self.ringInterval)) 秒以内")
+        }
         guard let oldest = items.first(where: { !$0.notified }),
             let session = registry.session(id: oldest.session)
-        else { return }
+        else { return skip("未通知の項目なし") }
         for index in items.indices where items[index].session == oldest.session { items[index].notified = true }
         lastRing = current
+        lastSkip = nil
+        EventLog.write("着信: \(session.project) を鳴らします")
         let payload = VoIPPushPayload(session: session.id, project: session.project)
         let ringer = ringer
         Task {
             do {
                 try await ringer.ring(payload)
             } catch {
-                FileHandle.standardError.write(Data("着信: 送れませんでした: \(error)\n".utf8))
+                EventLog.write("着信: 送れませんでした: \(EventLog.describe(error))")
             }
         }
     }

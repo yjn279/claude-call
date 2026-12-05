@@ -101,7 +101,7 @@ Apple Watch ── HTTPS / WebSocket ── Cloudflare Tunnel ── 中継（Ma
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.claude-call.relay.plist
    ```
 
-   ログは `~/Library/Logs/claude-call/relay.log`。設定を作り直したときは `launchctl bootout gui/$(id -u)/com.claude-call.relay` で止めてから、もう一度 bootstrap する。
+   ログは `~/Library/Logs/claude-call/relay.log`（ログの読み方は「ログの読み方」を参照）。設定を作り直したときは `launchctl bootout gui/$(id -u)/com.claude-call.relay` で止めてから、もう一度 bootstrap する。
 
 6. Watch アプリを入れる。
 
@@ -167,7 +167,7 @@ Apple Watch ── HTTPS / WebSocket ── Cloudflare Tunnel ── 中継（Ma
 - 127.0.0.1 だけで待ち受ける。
 - 全要求（WebSocket への切り替えを含む）でトークンを一定時間比較で照合し、合わなければ本文なしの 401 を返し、状態を一切変えない。
 - ヘッダーは 16 KB、本文は 64 KB を上限とする。10 秒以内に要求が届かない接続は切る。
-- ログに、トークン・発話・応答の本文を出さない。
+- ログに、トークン・APNs 鍵・端末トークンの値と、応答の本文を出さない。発話は先頭 30 文字までに限る。
 - チャネルとフックは、0700 のディレクトリに置いた Unix ソケット（0600）だけを使う。
 - `~/.config/claude-call/` は 0700、中の秘密のファイルは 0600。中継は起動時に権限と必須の値を確かめ、外れていれば理由を表示して起動しない（自動では直さない）。
 - 許可の答えは、通話中のセッションに保留中の request_id（形式 `[a-km-z]{5}`）に対するものだけをチャネルへ渡す。Watch の「許可」「拒否」ボタンの明示的なタップだけが答えになる。
@@ -192,6 +192,13 @@ Apple Watch ── HTTPS / WebSocket ── Cloudflare Tunnel ── 中継（Ma
 7. 許可が必要な操作を頼んで離席すると鳴る。応答すると許可依頼が読まれ、画面の「許可」で作業が進み、「拒否」で止まる。
 8. 離席中に Claude が質問しようとすると、AskUserQuestion ではなく文章の質問として読み上げられる。声で答えられる。
 9. iPhone を取り出さずに、着信・応答・会話・終了が Watch だけで完結する。
+
+### ログの読み方
+
+手順の成否は、出来事の記録で判定する。
+
+- **中継**: `~/Library/Logs/claude-call/relay.log`（`tail -f` で追う）。1 出来事 1 行で、時刻（`yyyy-MM-dd HH:mm:ss.SSS`）に続けて内容が並ぶ。セッションの登録・解除、端末トークンの登録、着信の判断（鳴らす、または鳴らさない理由。在席中・通話中・前回の着信から 60 秒以内・未通知の項目なし。理由が変わったときだけ出る）と APNs の結果（HTTP ステータスと理由。端末が未登録のときは送信失敗の行にそう出る）、通話の開始・終了、確定した発話（先頭 30 文字）、割り込み、読み上げの開始、許可依頼の到着・回答・破棄、フックの判定、離席判定の切り替わり（離席・在席）が出る。
+- **Watch**: `os.Logger` で記録する。Mac の Console.app で Watch を選び、検索欄で `subsystem:<バンドル ID>` を指定する（`category:push` `call` `socket` `audio` でさらに絞れる）。ターミナルでは `log stream --predicate 'subsystem == "<バンドル ID>"'` でも読める。PushKit の登録開始とトークン取得（無ければ失敗）、端末の登録、VoIP プッシュの受信と着信の報告、CallKit の各動作、WebSocket の接続・切断、音声エンジンの開始・停止が出る。
 
 待ち時間の目標: 割り込みから再生停止まで約 1 秒以内、Stop の受信から読み上げ開始まで約 2 秒以内、話し終えてから送信まで約 1.5 秒以内。
 

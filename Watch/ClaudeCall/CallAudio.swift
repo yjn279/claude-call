@@ -36,6 +36,7 @@ final class CallAudio {
         try engine.start()
         player.play()
         isRunning = true
+        Log.audio.notice("音声エンジンを開始しました")
     }
 
     func play(_ data: Data) throws {
@@ -57,5 +58,6 @@ final class CallAudio {
         player.stop()
         engine.stop()
         engine.detach(player)
+        Log.audio.notice("音声エンジンを停止しました")
     }
 }

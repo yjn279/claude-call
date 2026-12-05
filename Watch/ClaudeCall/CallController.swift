@@ -55,6 +55,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
 
     func startCall(session: SessionInfo) {
         guard !isInCall else { return }
+        Log.call.notice("発信します: \(session.project, privacy: .public)")
         errorMessage = nil
         let uuid = UUID()
         begin(uuid: uuid, session: session.id, project: session.project)
@@ -66,6 +67,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
 
     func endCall() {
         guard let uuid = callUUID else { return }
+        Log.call.notice("終了を要求します")
         request(CXEndCallAction(call: uuid), uuid: uuid)
     }
 
@@ -100,6 +102,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     private func request(_ action: CXAction, uuid: UUID) {
         callController.request(CXTransaction(action: action)) { [weak self] error in
             guard let error else { return }
+            Log.call.error("CallKit の要求に失敗しました: \(error.localizedDescription, privacy: .public)")
             Task { @MainActor in self?.fail("通話を操作できません: \(error.localizedDescription)", uuid: uuid) }
         }
     }
@@ -110,6 +113,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     func reportIncoming(dictionary: [AnyHashable: Any]) {
         guard let session = dictionary["session"] as? String, let project = dictionary["project"] as? String,
               !isInCall else {
+            Log.call.error("着信の本文が不正か通話中です。報告して終えます")
             // 受け取ったからには必ず着信を報告する。本文が不正でも、通話中でも例外にしない。
             reportAndEnd(project: (dictionary["project"] as? String) ?? "Claude Code")
             return
@@ -121,7 +125,11 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         update.localizedCallerName = project
         update.hasVideo = false
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
-            guard let error else { return }
+            guard let error else {
+                Log.call.notice("reportNewIncomingCall に成功しました: \(project, privacy: .public)")
+                return
+            }
+            Log.call.error("reportNewIncomingCall に失敗しました: \(error.localizedDescription, privacy: .public)")
             Task { @MainActor in self?.fail("着信を報告できません: \(error.localizedDescription)", uuid: uuid) }
         }
         missedTask = Task { [weak self] in
@@ -136,13 +144,15 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: project)
         update.localizedCallerName = project
-        provider.reportNewIncomingCall(with: uuid, update: update) { [provider] _ in
+        provider.reportNewIncomingCall(with: uuid, update: update) { [provider] error in
+            Log.call.notice("不正な着信の報告結果: \(error?.localizedDescription ?? "成功", privacy: .public)")
             provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
         }
     }
 
     private func missCall(uuid: UUID) {
         guard callUUID == uuid, socket == nil else { return }
+        Log.call.notice("着信に応答しないまま時間切れになりました")
         provider.reportCall(with: uuid, endedAt: nil, reason: .unanswered)
         reset()
     }
@@ -178,6 +188,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
 
     private func fail(_ message: String, uuid: UUID) {
         guard callUUID == uuid else { return }
+        Log.call.error("通話を失敗として終えます: \(message, privacy: .public)")
         errorMessage = message
         provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
         reset()
@@ -190,6 +201,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         do {
             let task = try api.callSocket(session: sessionId)
             socket = task
+            Log.socket.notice("WebSocket に接続します")
             task.resume()
             startedAt = Date()
             receiveTask = Task { [weak self] in await self?.receive(task, uuid: uuid) }
@@ -205,7 +217,10 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
                 case let .string(text):
                     handle(text)
                 case let .data(data):
-                    do { try audio.play(data) } catch { fail("音声を再生できません: \(error)", uuid: uuid) }
+                    do { try audio.play(data) } catch {
+                        Log.audio.error("音声を再生できません: \(String(describing: error), privacy: .public)")
+                        fail("音声を再生できません: \(error)", uuid: uuid)
+                    }
                 @unknown default:
                     break
                 }
@@ -213,6 +228,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         } catch {
             guard callUUID == uuid else { return }
             let reason = task.closeReason.flatMap { String(data: $0, encoding: .utf8) }
+            Log.socket.error("WebSocket が切れました: code \(task.closeCode.rawValue) 理由 \(reason ?? "なし", privacy: .public) \(error.localizedDescription, privacy: .public)")
             if task.closeCode == .normalClosure {
                 if let reason, !reason.isEmpty { errorMessage = reason }
                 provider.reportCall(with: uuid, endedAt: nil, reason: .remoteEnded)
@@ -245,6 +261,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
         guard let socket, let data = try? JSONEncoder().encode(message) else { return }
         socket.send(.string(String(decoding: data, as: UTF8.self))) { [weak self] error in
             guard let error else { return }
+            Log.socket.error("WebSocket へ送信できません: \(error.localizedDescription, privacy: .public)")
             Task { @MainActor in self?.errorMessage = "送信できません: \(error.localizedDescription)" }
         }
     }
@@ -252,12 +269,16 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     // MARK: CXProviderDelegate
 
     nonisolated func providerDidReset(_ provider: CXProvider) {
-        MainActor.assumeIsolated { reset() }
+        MainActor.assumeIsolated {
+            Log.call.notice("providerDidReset")
+            reset()
+        }
     }
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
         MainActor.assumeIsolated {
             guard callUUID == action.callUUID else { return action.fail() }
+            Log.call.notice("CXStartCallAction")
             provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: nil)
             connect()
             provider.reportOutgoingCall(with: action.callUUID, connectedAt: nil)
@@ -268,6 +289,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
     nonisolated func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         MainActor.assumeIsolated {
             guard callUUID == action.callUUID else { return action.fail() }
+            Log.call.notice("CXAnswerCallAction")
             missedTask?.cancel()
             connect()
             action.fulfill()
@@ -276,6 +298,7 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         MainActor.assumeIsolated {
+            Log.call.notice("CXEndCallAction")
             if callUUID == action.callUUID { reset() }
             action.fulfill()
         }
@@ -283,17 +306,22 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
 
     nonisolated func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         MainActor.assumeIsolated {
+            Log.call.notice("didActivate")
             guard let socket, let uuid = callUUID else { return }
             do {
                 try audio.start { data in socket.send(.data(data)) { _ in } } // 送れなければ受信側が切断を検出する
             } catch {
+                Log.audio.error("音声エンジンを開始できません: \(String(describing: error), privacy: .public)")
                 fail("音声を開始できません: \(error)", uuid: uuid)
             }
         }
     }
 
     nonisolated func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        MainActor.assumeIsolated { audio.stop() }
+        MainActor.assumeIsolated {
+            Log.call.notice("didDeactivate")
+            audio.stop()
+        }
     }
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {

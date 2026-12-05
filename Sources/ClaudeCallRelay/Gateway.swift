@@ -268,9 +268,10 @@ final class GatewayConnection: @unchecked Sendable {
         }
         do {
             try gateway.saveDevice(token: token)
+            EventLog.write("端末トークンを登録しました（\(token.count) 文字）")
             respond(HTTPResponse.make(status: 204, reason: "No Content"))
         } catch {
-            FileHandle.standardError.write(Data("device: \(error)\n".utf8))
+            EventLog.write("端末トークンを保存できません: \(error)")
             respond(HTTPResponse.text(500, "Internal Server Error"))
         }
     }

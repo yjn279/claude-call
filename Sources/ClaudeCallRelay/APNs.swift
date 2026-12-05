@@ -43,8 +43,10 @@ final class APNsClient: Ringer, @unchecked Sendable {
         let (status, body) = try await transport.send(try request(for: payload))
         guard status == 200 else {
             let reason = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["reason"] as? String
+            EventLog.write("APNs 送信失敗: \(status)\(reason.map { "（\($0)）" } ?? "")")
             throw ConfigError("APNs が \(status) を返しました\(reason.map { "（\($0)）" } ?? "")")
         }
+        EventLog.write("APNs 送信成功: \(status)")
     }
 
     func request(for payload: VoIPPushPayload) throws -> URLRequest {
