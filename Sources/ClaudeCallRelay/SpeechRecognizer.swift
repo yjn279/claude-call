@@ -105,8 +105,15 @@ public actor SpeechRecognizer {
     /// 通話の終了。認識途中の発話を確定させて返し、認識器を止める。
     public func finish() async throws -> String? {
         input.finish()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
-        await tasks[0].value
+        if fedSeconds == 0 {
+            // 音声を一度も受けていない解析器は、入力の終わりも結果の終わりも待ち続けて戻らない。
+            // 確定する発話も無いので、待たずに打ち切る。
+            await analyzer.cancelAndFinishNow()
+            tasks[0].cancel()
+        } else {
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            await tasks[0].value
+        }
         tasks[1].cancel()
         let text = currentText()
         _ = segmenter.update(text: text, at: now())

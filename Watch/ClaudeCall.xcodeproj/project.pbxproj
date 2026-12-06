@@ -13,6 +13,7 @@
 /* Begin PBXFileReference section */
 		A10000000000000000000002 /* ClaudeCall.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClaudeCall.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000003 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		B10000000000000000000002 /* UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -35,6 +36,11 @@
 			path = ClaudeCall;
 			sourceTree = "<group>";
 		};
+		B10000000000000000000005 /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -54,6 +60,7 @@
 			children = (
 				A10000000000000000000003 /* Base.xcconfig */,
 				A10000000000000000000005 /* ClaudeCall */,
+				B10000000000000000000005 /* UITests */,
 				A10000000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -62,6 +69,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000002 /* ClaudeCall.app */,
+				B10000000000000000000002 /* UITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -92,7 +100,65 @@
 			productReference = A10000000000000000000002 /* ClaudeCall.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B10000000000000000000010 /* UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000011;
+			buildPhases = (
+				B10000000000000000000012 /* Sources */,
+				B10000000000000000000006 /* Frameworks */,
+				B10000000000000000000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B10000000000000000000030 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B10000000000000000000005 /* UITests */,
+			);
+			name = UITests;
+			productName = UITests;
+			productReference = B10000000000000000000002 /* UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
+
+/* Begin PBXTargetDependency section */
+		B10000000000000000000030 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000010 /* ClaudeCall */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B10000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B10000000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B10000000000000000000012 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
 
 /* Begin PBXProject section */
 		A10000000000000000000014 /* Project object */ = {
@@ -119,6 +185,7 @@
 			projectRoot = "";
 			targets = (
 				A10000000000000000000010 /* ClaudeCall */,
+				B10000000000000000000010 /* UITests */,
 			);
 		};
 /* End PBXProject section */
@@ -180,6 +247,20 @@
 			};
 			name = Release;
 		};
+		B10000000000000000000016 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000003 /* Base.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "";
+				PRODUCT_NAME = UITests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).uitests";
+				TEST_TARGET_NAME = ClaudeCall;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -200,6 +281,14 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
+		};
+		B10000000000000000000011 /* Build configuration list for PBXNativeTarget "UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10000000000000000000016 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
 
