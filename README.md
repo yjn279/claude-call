@@ -227,3 +227,30 @@ swift test list       # テストの一覧
 xcodebuild -project Watch/ClaudeCall.xcodeproj -target ClaudeCall -sdk watchos \
   CODE_SIGNING_ALLOWED=NO build
 ```
+
+### シミュレーターでの通し検証
+
+```sh
+scripts/simulator-e2e.sh
+```
+
+watchOS シミュレーターの Watch アプリと Mac 用の試験クライアントで、**常駐している本番の中継**を相手に通話を通しで確かめ、各段の PASS / FAIL を出す。1 つでも FAIL なら終了コード 1。
+
+前提:
+
+- 中継が LaunchAgent で動いていて、`Watch/Local.xcconfig` の接続先から `/sessions` に届く（トンネルを含む）。
+- `Watch/Local.xcconfig` がある（「セットアップ」の 6）。
+- watchOS 26 のシミュレーターが `claude-call-watch` の名前で作ってある（別の名前なら環境変数 `SIM_NAME`）。
+- `claude` が使え、alias と同じ設定（`~/.config/claude-call/` の `mcp.json` と `settings.json`）がある。
+
+段:
+
+1. シミュレーターの起動、ビルド（`ClaudeCall` スキームの UI テストを含む）、インストール
+2. テスト用の claude を、使い捨ての一時ディレクトリで alias と同じ引数で起動する（プロジェクト名は `cc-e2e-…`）
+3. UI テスト（`Watch/UITests`）: 起動、登録済みの表示、テスト用セッションが一覧に出る、発信して通話画面になり中継のログに「通話開始」が出る（切ると「通話終了」も出る）
+4. 音声なしで切断しても通話が終わる
+5. 音声の往復: 合成した発話を送り、認識された発話・Claude の応答の字幕・応答の音声が戻る
+
+終わると、起動した claude とアプリを止め、シミュレーターが停止していたなら停止に戻し、`~/.config/claude-call/device.json` を元に戻す（元が無ければ消す）。シミュレーターは偽の端末トークンを中継へ登録するため、実行中は `device.json` が上書きされる。実行中は実機への着信が届かない。
+
+シミュレーターでは、VoIP 着信・マイク入力・エコー除去は確かめられない（CallKit の `didActivate` が来ず、入力の形式が 0 Hz になる）。これらは上の「実機での確認手順」で確かめる。マイクが使えないときは、アプリが画面とログ（カテゴリ `audio`）にそう出し、受話だけが続く。

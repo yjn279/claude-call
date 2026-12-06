@@ -273,4 +273,18 @@ struct EndToEndTests {
         // 字幕（Watch への WebSocket）と発話（チャネル）は別の経路なので、字幕は届くのを待つ。
         #expect(eventually { watch.captions.contains { $0.0 == .user && $0.1.contains("テスト") } })
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func 音声を一度も送らずに切っても通話が終わる() throws {
+        let harness = try RelayHarness(recognizer: nil, synthesizer: FakeSynthesizer(),
+                                       makeRecognizer: { try await SpeechRecognizer() })
+        let (_, client) = try setUp(harness: harness)
+        defer { client.terminate() }
+        let watch = try harness.watch()
+        #expect(eventually { watch.speechChunks == 1 })  // 通話が始まり、挨拶が届いた
+        let session = try harness.onlySession().id
+        #expect(harness.runtime.switchboard.shouldDenyQuestion(session: session))  // 在席中なので、通話中だけが拒否の理由になる
+        watch.hangUp()
+        #expect(eventually { !harness.runtime.switchboard.shouldDenyQuestion(session: session) })
+    }
 }

@@ -310,6 +310,9 @@ final class CallController: NSObject, ObservableObject, CXProviderDelegate {
             guard let socket, let uuid = callUUID else { return }
             do {
                 try audio.start { data in socket.send(.data(data)) { _ in } } // 送れなければ受信側が切断を検出する
+            } catch CallAudioError.noInput {
+                // 通話は続ける（受話はできる）。送話できないことを画面に出す。
+                errorMessage = "マイクが使えないため、話しても届きません"
             } catch {
                 Log.audio.error("音声エンジンを開始できません: \(String(describing: error), privacy: .public)")
                 fail("音声を開始できません: \(error)", uuid: uuid)
